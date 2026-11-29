@@ -1,0 +1,60 @@
+name: Build Kitaban Mawqutan APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Unzip & Build Android APK
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil
+          unzip -o *.zip
+          npm install
+          npx cap add android
+          mkdir -p android/app/src/main/res/raw
+          cp assets/adhan.mp3 android/app/src/main/res/raw/adhan.mp3
+          cp assets/takbir.mp3 android/app/src/main/res/raw/takbir.mp3
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          python3 - << 'PY'
+          import os
+          from PIL import Image
+          mpath = "android/app/src/main/AndroidManifest.xml"
+          m = open(mpath, "r", encoding="utf-8").read()
+          perms = '''
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+              <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <uses-permission android:name="android.permission.VIBRATE" />
+          '''
+          if "POST_NOTIFICATIONS" not in m:
+              m = m.replace("</manifest>", perms + "\n</manifest>")
+              open(mpath, "w", encoding="utf-8").write(m)
+          src = Image.open("assets/icon.png").convert("RGBA")
+          for folder, sz in {"mipmap-mdpi":48,"mipmap-hdpi":72,"mipmap-xhdpi":96,"mipmap-xxhdpi":144,"mipmap-xxxhdpi":192}.items():
+              d = os.path.join("android/app/src/main/res", folder)
+              os.makedirs(d, exist_ok=True)
+              r = src.resize((sz, sz), Image.Resampling.LANCZOS)
+              for fn in ("ic_launcher.png","ic_launcher_round.png","ic_launcher_foreground.png"):
+                  r.save(os.path.join(d, fn))
+          PY
+          npx cap sync android
+          cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kitaban-Mawqutan-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          
